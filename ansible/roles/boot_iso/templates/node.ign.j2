@@ -1,0 +1,10 @@
+{# Bootstrap: kleine Datei, die bootstrap.ign vom Webserver nachlädt und die
+   Prüfsumme kontrolliert. Andere Knoten: master.ign bzw. worker.ign. #}
+{% if node.value.role == 'bootstrap' %}
+{%   set base = {'ignition': {'version': '3.2.0', 'config': {'merge': [
+       {'source': _web_dir_url ~ '/bootstrap.ign', 'verification': {'hash': 'sha512-' ~ _bootstrap_sha512}}]}}} %}
+{% else %}
+{%   set base = lookup('ansible.builtin.file', ocp_install_dir ~ '/' ~ ('master' if node.value.role == 'master' else 'worker') ~ '.ign') | from_json %}
+{% endif %}
+{{ base | combine({'storage': {'files': [{'path': '/etc/hostname', 'mode': 420, 'overwrite': true,
+     'contents': {'source': 'data:,' ~ node.key ~ '.' ~ ocp_domain}}]}}, recursive=true, list_merge='append') | to_json }}

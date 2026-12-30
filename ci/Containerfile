@@ -1,0 +1,22 @@
+# Werkzeug-Image für die GitLab-Pipeline:
+# Ansible (mit hvac für HashiCorp Vault) und ansible-lint
+FROM registry.access.redhat.com/ubi9/ubi:latest
+
+ARG ANSIBLE_CORE_VERSION=2.17.7
+
+RUN dnf -y install --nodocs \
+      python3.12 python3.12-pip git-core openssh-clients tar gzip jq findutils which \
+ && dnf clean all \
+ && ln -sf /usr/bin/python3.12 /usr/local/bin/python3
+
+# Ansible und Collections
+COPY ansible/requirements.yml /tmp/requirements.yml
+RUN python3.12 -m pip install --no-cache-dir \
+      "ansible-core==${ANSIBLE_CORE_VERSION}" ansible-lint yamllint hvac \
+ && ansible-galaxy collection install -r /tmp/requirements.yml -p /usr/share/ansible/collections \
+ && rm /tmp/requirements.yml
+
+ENV ANSIBLE_HOST_KEY_CHECKING=True \
+    ANSIBLE_COLLECTIONS_PATH=/usr/share/ansible/collections
+
+RUN ansible --version

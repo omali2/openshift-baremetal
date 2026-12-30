@@ -1,0 +1,45 @@
+---
+# Wirft Abbilder aus dem virtuellen Laufwerk aus.
+# Variable: eject_any = true: jedes Abbild (vor dem Start, sonst ist das Laufwerk
+# belegt), false: nur Abbilder von unserem Webserver.
+# Fehler beim Lesen sind unkritisch: je nach Gerät gibt es nur einen der beiden Wege.
+- name: Eingelegte Abbilder lesen ({{ node.key }})
+  community.general.redfish_info:
+    category: "{{ item }}"
+    command: GetVirtualMedia
+    baseuri: "{{ node.value.bmc }}"
+    username: "{{ (bmc_credentials[node.key] | default({})).username | default(bmc_username) }}"
+    password: "{{ (bmc_credentials[node.key] | default({})).password | default(bmc_password) }}"
+    validate_certs: "{{ bmc_validate_certs | bool }}"
+    timeout: "{{ bmc_timeout | int }}"
+  loop: [Manager, Systems]
+  register: _vm
+  failed_when: false
+
+- name: Abbild auswerfen ({{ node.key }})
+  community.general.redfish_command:
+    category: "{{ item.0 }}"
+    command: VirtualMediaEject
+    baseuri: "{{ node.value.bmc }}"
+    username: "{{ (bmc_credentials[node.key] | default({})).username | default(bmc_username) }}"
+    password: "{{ (bmc_credentials[node.key] | default({})).password | default(bmc_password) }}"
+    resource_id: "{{ (node.value.bmc_system if item.0 == 'Systems' else '') | default(omit, true) }}"
+    validate_certs: "{{ bmc_validate_certs | bool }}"
+    timeout: "{{ bmc_timeout | int }}"
+    virtual_media:
+      image_url: "{{ item.1 }}"
+  loop: "{{ _images | unique }}"
+  loop_control:
+    label: "{{ item.1 }}"
+  failed_when: false
+  vars:
+    _images: >-
+      {%- set out = [] -%}
+      {%- for r in _vm.results -%}
+      {%-   for entry in ((r.redfish_facts | default({})).virtual_media | default({})).entries | default([]) -%}
+      {%-     for m in entry[1] if m.Image | default('', true) and (eject_any | default(false) or m.Image.startswith(ocp_web_url)) -%}
+      {%-       set _ = out.append([r.item, m.Image]) -%}
+      {%-     endfor -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ out }}

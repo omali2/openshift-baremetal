@@ -1,0 +1,16 @@
+---
+# openshift-install wartet selbst nur begrenzt. Server brauchen für Selbsttest
+# und Start vom Abbild länger, deshalb mehrere Versuche.
+- name: Auf bootstrap-complete warten (je Versuch bis ca. 65 Minuten)
+  ansible.builtin.command: >-
+    {{ ocp_bin_dir }}/openshift-install wait-for bootstrap-complete
+    --dir {{ ocp_install_dir }} --log-level info
+  register: _boot
+  until: _boot.rc == 0
+  retries: "{{ ocp_wait_attempts | int }}"
+  delay: 10
+  changed_when: false
+
+- name: Ergebnis
+  ansible.builtin.debug:
+    msg: "{{ _boot.stderr_lines[-3:] }}"

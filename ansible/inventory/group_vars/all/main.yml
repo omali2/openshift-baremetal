@@ -1,0 +1,157 @@
+---
+# ===========================================================================
+# Gemeinsame Standardwerte für ALLE Cluster.
+# Was je Cluster anders ist (Server, Netz, DNS, Version, Storage ...),
+# steht in clusters/<name>.yml und überschreibt die Werte hier.
+# Geheimnisse stehen lokal in vault.yml (siehe vault.yml.example) oder
+# kommen in der GitLab-Pipeline aus CI/CD-Variablen (Umgebungsvariablen).
+# ===========================================================================
+
+# Welcher Cluster? Lokal: -e cluster=bm-dev, GitLab: Variable CLUSTER
+cluster: "{{ lookup('ansible.builtin.env', 'CLUSTER') }}"
+ocp_clusters_dir: "{{ playbook_dir }}/../clusters"
+
+# --- OpenShift -------------------------------------------------------------
+# Version der Werkzeuge (openshift-install, oc). Das passende Startabbild wird
+# daraus automatisch bestimmt. Möglich: "stable-4.18" oder fest "4.18.12".
+ocp_release: "stable-4.18"
+
+# ocp_cluster_name und ocp_base_domain kommen aus der Cluster-Datei
+ocp_network_type: OVNKubernetes
+ocp_cluster_network_cidr: 10.128.0.0/14
+ocp_cluster_network_host_prefix: 23
+ocp_service_network_cidr: 172.30.0.0/16
+ocp_machine_network_cidr: 10.10.100.0/24
+
+# Öffentlicher SSH-Schlüssel für den Benutzer "core" auf allen Knoten
+# GitLab: Datei-Variable OCP_SSH_PUBLIC_KEY
+ocp_ssh_public_key_file: "{{ lookup('ansible.builtin.env', 'OCP_SSH_PUBLIC_KEY') | default('~/.ssh/id_ed25519.pub', true) }}"
+
+# Pull-Secret von https://console.redhat.com/openshift/install/pull-secret
+# Entweder als Datei oder als vault_ocp_pull_secret in vault.yml
+# GitLab: Datei-Variable OCP_PULL_SECRET
+ocp_pull_secret_file: "{{ lookup('ansible.builtin.env', 'OCP_PULL_SECRET') | default('', true) }}"
+
+# Arbeitsverzeichnisse (relativ zum Repository)
+ocp_work_dir: "{{ playbook_dir }}/../install"
+ocp_install_dir: "{{ ocp_work_dir }}/{{ cluster }}"
+ocp_bin_dir: "{{ ocp_work_dir }}/bin"
+
+# Ignition neu erzeugen, auch wenn schon vorhanden.
+# Achtung: Ignition-Zertifikate sind nur 24 Stunden gültig.
+ocp_regenerate_ignition: false
+
+# --- Fernwartung der Server (BMC: iDRAC, iLO, XCC ...) über Redfish ----------
+# Adresse je Server: "bmc" in der Cluster-Datei. Server ohne "bmc" werden von
+# Hand gestartet; das Playbook zeigt dann an, welches Abbild wohin gehört.
+bmc_username: "{{ vault_bmc_username | default(lookup('ansible.builtin.env', 'BMC_USERNAME'), true) }}"
+bmc_password: "{{ vault_bmc_password | default(lookup('ansible.builtin.env', 'BMC_PASSWORD'), true) }}"
+# Abweichende Zugangsdaten einzelner Server: { <knoten>: { username, password } }
+bmc_credentials: "{{ vault_bmc_credentials | default({}) }}"
+# BMCs haben ab Werk selbstsignierte Zertifikate. Auf true stellen, sobald
+# eigene Zertifikate eingespielt sind.
+bmc_validate_certs: false
+bmc_timeout: 60
+# Abbruch, wenn der BMC die eingetragene MAC-Adresse nicht kennt. Schützt davor,
+# den falschen Server zu löschen.
+bmc_check_mac: true
+bmc_boot_mode: UEFI                   # UEFI oder Legacy
+
+# --- Netzwerk der Knoten -----------------------------------------------------
+# Die Netzwerkkarte wird über die MAC-Adresse gefunden. Mehrere MACs bei einem
+# Knoten ergeben einen Bond (ausfallsichere Leitung).
+ocp_node_vlan: ""                     # VLAN-ID, nur wenn der Switch-Port "tagged" ist
+ocp_bond_mode: active-backup          # oder 802.3ad (LACP, muss der Switch können)
+ocp_ntp_servers: []                   # leer = Standard-Zeitserver von Red Hat
+
+# --- Datenplatten ------------------------------------------------------------
+# true: alle in data_disks eingetragenen Platten werden beim Installieren
+# gelöscht. Nötig, wenn die Server vorher schon benutzt wurden.
+ocp_wipe_data_disks: false
+
+# --- Webserver für die Startabbilder (ISO) -----------------------------------
+# Je Server wird ein eigenes Startabbild gebaut (etwa 1,3 GB). Knoten und BMCs
+# müssen den Webserver erreichen.
+ocp_web_host: "{{ helper_hosts[0] | default('') }}"   # per SSH erreichbar
+ocp_web_root: /var/www/html/ocp
+ocp_web_url: ""                       # in der Cluster-Datei, mit IP-Adresse
+ocp_web_cache: /var/lib/ocp-iso       # Original-ISO und Arbeitsdateien
+
+# --- Infra-Knoten ----------------------------------------------------------
+# Nur aktiv, wenn die Cluster-Datei infra-Knoten definiert.
+ocp_infra_taint: true                 # Taint infra=reserved (NoSchedule, NoExecute)
+ocp_infra_remove_worker_label: true   # infra-Knoten zählen nicht als Worker
+ocp_infra_move_router: true
+# Bei odf und lvms gibt es die Volumes nur auf den Storage-Knoten, die Registry
+# bleibt deshalb auf den Workern.
+ocp_infra_move_registry: "{{ ocp_storage_type == 'existing' }}"
+ocp_infra_move_monitoring: true
+
+# Bestätigung, dass Installationsplatten gelöscht werden dürfen: Name des Clusters
+confirm_erase: "{{ lookup('ansible.builtin.env', 'CONFIRM_ERASE') }}"
+
+# --- Wartezeiten -------------------------------------------------------------
+# Server brauchen für Selbsttest und Start vom Abbild oft 10 bis 20 Minuten,
+# von Hand gestartete Server länger.
+ocp_wait_attempts: 3                  # Versuche für bootstrap-/install-complete
+ocp_node_ready_minutes: 90            # bis alle Knoten Ready sind
+
+# --- Storage (nach der Installation) -----------------------------------------
+#   odf:      OpenShift Data Foundation, verteilt über mind. 3 Knoten, ausfallsicher
+#   lvms:     LVM Storage, lokal je Knoten, keine Kopie auf anderen Knoten
+#   existing: StorageClass ist schon da (z. B. CSI-Treiber des Storage-Herstellers)
+#   none:     kein Storage einrichten
+ocp_storage_type: lvms
+ocp_storage_presets:
+  odf: { class: ocs-storagecluster-ceph-rbd, registry_class: ocs-storagecluster-cephfs, registry_mode: ReadWriteMany }
+  lvms: { class: lvms-vg1, registry_class: lvms-vg1, registry_mode: ReadWriteOnce }
+  existing: { class: "", registry_class: "", registry_mode: ReadWriteOnce }
+  none: { class: "", registry_class: "", registry_mode: ReadWriteOnce }
+ocp_default_storage_class: "{{ ocp_storage_presets[ocp_storage_type].class }}"
+ocp_minor: "{{ ocp_release | regex_search('4\\.[0-9]+') }}"
+ocp_odf_channel: "stable-{{ ocp_minor }}"
+
+# Interne Image Registry mit PVC betreiben (auf Bare Metal zunächst "Removed")
+ocp_registry_storage_enabled: "{{ ocp_storage_type != 'none' }}"
+ocp_registry_storage_size: 100Gi
+ocp_registry_storage_class: "{{ ocp_storage_presets[ocp_storage_type].registry_class or ocp_default_storage_class }}"
+ocp_registry_access_mode: "{{ ocp_storage_presets[ocp_storage_type].registry_mode }}"
+
+# Test-PVC mit Pod anlegen und wieder löschen
+ocp_storage_smoke_test: "{{ ocp_storage_type != 'none' }}"
+
+# --- Helper ------------------------------------------------------------------
+# RHEL-9-Rechner je Cluster: helper_hosts in der Cluster-Datei
+helper_hosts: []
+helper_http_port: 8080
+
+# --- Secrets-Quelle ----------------------------------------------------------
+# hashicorp_vault: Passwörter, Pull-Secret, SSH-Schlüssel und Zertifikate aus
+#                  HashiCorp Vault (KV v2, optional PKI). Siehe docs/vault.md
+# local:           wie bisher aus Ansible-Vault (vault.yml) bzw. CI-Variablen
+ocp_secrets_backend: "{{ lookup('ansible.builtin.env', 'OCP_SECRETS_BACKEND') | default('hashicorp_vault', true) }}"
+
+# Adresse und CA kommen aus VAULT_ADDR / VAULT_CACERT
+vault_kv_mount: secret
+vault_common_path: openshift/common              # für alle Cluster gleich
+vault_cluster_path: "openshift/{{ cluster }}"     # je Cluster, überschreibt common
+vault_credentials_path: "openshift/{{ cluster }}/credentials"   # kubeconfig wird hierhin geschrieben
+
+# Anmeldung: in GitLab per JWT (VAULT_ID_TOKEN), lokal per Token
+# (VAULT_TOKEN oder ~/.vault-token nach "vault login")
+vault_auth_method: "{{ 'jwt' if lookup('ansible.builtin.env', 'VAULT_ID_TOKEN') | length > 0 else 'token' }}"
+vault_jwt_mount: jwt
+vault_jwt_role: "ocp-{{ cluster }}"
+
+# kubeconfig und kubeadmin-Passwort nach der Installation in Vault speichern
+vault_store_credentials: true
+
+# --- Zertifikate ---------------------------------------------------------------
+# Ingress-Zertifikat für *.apps.<cluster>.<domain>:
+#   none: OpenShift-eigenes Zertifikat
+#   kv:   ingress_cert / ingress_key (/ ingress_ca) aus dem Vault-KV-Pfad
+#   pki:  von der Vault-PKI ausstellen lassen
+ocp_ingress_cert_source: none
+vault_pki_mount: pki
+vault_pki_role: openshift-ingress
+vault_pki_ttl: 8760h

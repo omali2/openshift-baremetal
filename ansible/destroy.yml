@@ -1,0 +1,33 @@
+---
+# Schaltet alle Server des Clusters aus. Nur mit Bestätigung.
+# Die Platten werden nicht gelöscht; das passiert erst bei einer neuen
+# Installation (Datenplatten nur mit ocp_wipe_data_disks: true).
+#   ansible-playbook destroy.yml -e cluster=bm-dev
+# Ohne Rückfrage (z. B. in GitLab):  -e confirm=bm-dev
+- name: Cluster abschalten
+  hosts: installer
+  gather_facts: false
+  vars_prompt:
+    - name: confirm
+      prompt: "Alle Server des gewählten Clusters werden hart ausgeschaltet. Zum Bestätigen den Cluster (z. B. bm-dev) eingeben"
+      private: false
+  roles:
+    - cluster_config
+    - vault_secrets
+  tasks:
+    - name: Bestätigung prüfen
+      ansible.builtin.assert:
+        that: confirm == cluster
+        fail_msg: "Abgebrochen: '{{ confirm }}' ist nicht der gewählte Cluster '{{ cluster }}'."
+
+    - name: Server ausschalten
+      ansible.builtin.include_role:
+        name: server_boot
+        tasks_from: power_off
+      vars:
+        off_nodes: "{{ ocp_nodes }}"
+
+    - name: Startabbilder vom Webserver löschen
+      ansible.builtin.include_role:
+        name: boot_iso
+        tasks_from: cleanup

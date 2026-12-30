@@ -1,0 +1,24 @@
+apiVersion: ocs.openshift.io/v1
+kind: StorageCluster
+metadata:
+  name: ocs-storagecluster
+  namespace: openshift-storage
+  annotations:
+    cluster.ocs.openshift.io/local-devices: "true"
+spec:
+  # Verteilung über Server statt über drei Rechenzentrums-Zonen
+  flexibleScaling: true
+  monDataDirHostPath: /var/lib/rook
+  storageDeviceSets:
+  - name: ocs-deviceset-localblock
+    count: {{ _storage_disk_count }}
+    replica: 1
+    portable: false
+    dataPVCTemplate:
+      spec:
+        accessModes: [ReadWriteOnce]
+        volumeMode: Block
+        storageClassName: localblock
+        resources:
+          requests:
+            storage: "1"

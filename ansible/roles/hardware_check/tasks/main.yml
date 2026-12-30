@@ -1,0 +1,33 @@
+---
+# Liest die Server über ihre Fernwartung aus und ändert nichts.
+# Variable: check_nodes = Namen der Knoten (Standard: alle)
+- name: Ergebnisliste leeren
+  ansible.builtin.set_fact:
+    _hw_report: []
+    _hw_errors: []
+    _hw_nodes: "{{ ocp_nodes | dict2items | selectattr('key', 'in', check_nodes | default(ocp_nodes.keys() | list)) | list }}"
+
+- name: Server auslesen
+  ansible.builtin.include_tasks: node.yml
+  loop: "{{ _hw_nodes | selectattr('value.boot', 'eq', 'redfish') | list }}"
+  loop_control:
+    loop_var: node
+    label: "{{ node.key }}"
+
+- name: Gefundene Server und Platten, die GELÖSCHT werden
+  ansible.builtin.debug:
+    msg: "{{ _hw_report + _manual }}"
+  vars:
+    _manual: >-
+      {%- set out = [] -%}
+      {%- for n in _hw_nodes if n.value.boot == 'manual' -%}
+      {%- set _ = out.append(n.key ~ ': wird von Hand gestartet (kein bmc eingetragen), MAC ' ~ n.value.macs | join(' + ')
+            ~ '; gelöscht wird ' ~ ([n.value.disk] + (n.value.data_disks if ocp_wipe_data_disks | bool else [])) | join(', ')) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Alle Server müssen passen
+  ansible.builtin.assert:
+    that: _hw_errors | length == 0
+    fail_msg: "{{ _hw_errors }}"
+    quiet: true

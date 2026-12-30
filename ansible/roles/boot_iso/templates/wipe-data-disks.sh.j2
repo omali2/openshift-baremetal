@@ -1,0 +1,18 @@
+#!/bin/bash
+# Läuft auf {{ node.key }} vor der Installation: löscht NUR diese Datenplatten.
+set -euo pipefail
+udevadm settle
+for disk in {{ node.value.data_disks | map('quote') | join(' ') }}; do
+  dev=$(readlink -f "$disk")
+  [ -b "$dev" ] || { echo "Datenplatte $disk nicht gefunden"; exit 1; }
+  [ "$dev" != "$(readlink -f {{ node.value.disk | quote }})" ] || { echo "$disk ist die Installationsplatte"; exit 1; }
+  echo "Lösche $disk ($dev)"
+  wipefs --all --force "$dev"
+  size_mb=$(( $(blockdev --getsize64 "$dev") / 1048576 ))
+  # Ceph legt Kennungen auch bei 1, 10, 100 und 1000 GB ab
+  for gb in 0 1 10 100 1000; do
+    [ $(( gb * 1024 + 100 )) -le "$size_mb" ] || continue
+    dd if=/dev/zero of="$dev" bs=1M count=100 seek=$(( gb * 1024 )) oflag=direct conv=notrunc status=none
+  done
+  blockdev --rereadpt "$dev" || true
+done

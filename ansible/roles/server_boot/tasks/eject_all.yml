@@ -1,0 +1,7 @@
+---
+- name: Abbilder aus den virtuellen Laufwerken nehmen
+  ansible.builtin.include_tasks: eject.yml
+  loop: "{{ ocp_nodes | dict2items | selectattr('value.boot', 'eq', 'redfish') | list }}"
+  loop_control:
+    loop_var: node
+    label: "{{ node.key }}"

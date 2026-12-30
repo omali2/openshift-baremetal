@@ -1,0 +1,68 @@
+---
+# OpenShift Data Foundation (Ceph) auf den eigenen Platten der Server.
+# Jede Datei liegt auf drei Servern, einer davon darf ausfallen.
+- name: Local-Storage-Operator (macht die Platten im Cluster sichtbar)
+  ansible.builtin.include_tasks: operator.yml
+  vars:
+    op:
+      name: local-storage-operator
+      namespace: openshift-local-storage
+      channel: stable
+      crd: localvolumes.local.storage.openshift.io
+
+- name: Storage-Knoten markieren
+  ansible.builtin.command: "{{ _oc }} label node {{ item }} cluster.ocs.openshift.io/openshift-storage= --overwrite"
+  environment: "{{ _kube_env }}"
+  loop: "{{ _storage_nodes }}"
+  register: _lbl
+  changed_when: "'not labeled' not in _lbl.stdout"
+
+- name: Datenplatten bereitstellen (LocalVolume)
+  ansible.builtin.command:
+    cmd: "{{ _oc }} apply -f -"
+    stdin: "{{ lookup('ansible.builtin.template', 'localvolume.yaml.j2') }}"
+  environment: "{{ _kube_env }}"
+  register: _lv
+  changed_when: "'unchanged' not in _lv.stdout"
+
+- name: Warten, bis alle {{ _storage_disk_count }} Platten erkannt sind
+  ansible.builtin.shell: |
+    set -o pipefail
+    {{ _oc }} get pv -o jsonpath='{range .items[?(@.spec.storageClassName=="localblock")]}{.metadata.name}{"\n"}{end}' | grep -c . || true
+  args:
+    executable: /bin/bash
+  environment: "{{ _kube_env }}"
+  register: _pv
+  until: _pv.stdout | int >= _storage_disk_count | int
+  retries: 30
+  delay: 20
+  changed_when: false
+
+- name: Operator OpenShift Data Foundation
+  ansible.builtin.include_tasks: operator.yml
+  vars:
+    op:
+      name: odf-operator
+      namespace: openshift-storage
+      channel: "{{ ocp_odf_channel }}"
+      crd: storageclusters.ocs.openshift.io
+
+- name: StorageCluster anlegen
+  ansible.builtin.command:
+    cmd: "{{ _oc }} apply -f -"
+    stdin: "{{ lookup('ansible.builtin.template', 'storagecluster.yaml.j2') }}"
+  environment: "{{ _kube_env }}"
+  register: _stc
+  until: _stc.rc == 0
+  retries: 20
+  delay: 15
+  changed_when: "'unchanged' not in _stc.stdout"
+
+- name: Warten, bis der Storage bereit ist (bis 60 Minuten)
+  ansible.builtin.command: "{{ _oc }} -n openshift-storage get storagecluster ocs-storagecluster -o jsonpath='{.status.phase}'"
+  environment: "{{ _kube_env }}"
+  register: _stc_state
+  until: _stc_state.stdout == "Ready"
+  retries: 120
+  delay: 30
+  changed_when: false

@@ -1,0 +1,53 @@
+---
+# Schaltet Server aus. Variable: off_nodes = { <name>: {bmc, ...} }
+# Wiederholt den Befehl, bis die Fernwartung "aus" meldet (dann keine Änderung mehr)
+- name: Server ausschalten
+  community.general.redfish_command:
+    category: Systems
+    command: PowerForceOff
+    baseuri: "{{ node.value.bmc }}"
+    username: "{{ (bmc_credentials[node.key] | default({})).username | default(bmc_username) }}"
+    password: "{{ (bmc_credentials[node.key] | default({})).password | default(bmc_password) }}"
+    resource_id: "{{ node.value.bmc_system | default(omit, true) }}"
+    validate_certs: "{{ bmc_validate_certs | bool }}"
+    timeout: "{{ bmc_timeout | int }}"
+  register: _off
+  until: _off is not failed and _off is not changed
+  retries: 10
+  delay: 6
+  loop: "{{ off_nodes | dict2items | selectattr('value.boot', 'eq', 'redfish') | list }}"
+  loop_control:
+    loop_var: node
+    label: "{{ node.key }}"
+
+# Ein Server, der gerade neu startet, meldet kurz "aus" und geht dann wieder an.
+- name: Kurz warten
+  ansible.builtin.pause:
+    seconds: 15
+  when: off_nodes | dict2items | selectattr('value.boot', 'eq', 'redfish') | list | length > 0
+
+- name: Nachprüfen, dass die Server aus bleiben
+  community.general.redfish_command:
+    category: Systems
+    command: PowerForceOff
+    baseuri: "{{ node.value.bmc }}"
+    username: "{{ (bmc_credentials[node.key] | default({})).username | default(bmc_username) }}"
+    password: "{{ (bmc_credentials[node.key] | default({})).password | default(bmc_password) }}"
+    resource_id: "{{ node.value.bmc_system | default(omit, true) }}"
+    validate_certs: "{{ bmc_validate_certs | bool }}"
+    timeout: "{{ bmc_timeout | int }}"
+  register: _off2
+  until: _off2 is not failed and _off2 is not changed
+  retries: 10
+  delay: 6
+  loop: "{{ off_nodes | dict2items | selectattr('value.boot', 'eq', 'redfish') | list }}"
+  loop_control:
+    loop_var: node
+    label: "{{ node.key }}"
+
+- name: Diese Server bitte JETZT von Hand ausschalten
+  ansible.builtin.debug:
+    msg: "{{ _manual }}"
+  vars:
+    _manual: "{{ off_nodes | dict2items | selectattr('value.boot', 'eq', 'manual') | map(attribute='key') | list }}"
+  when: _manual | length > 0

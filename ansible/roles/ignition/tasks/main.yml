@@ -1,0 +1,56 @@
+---
+- name: Prüfen, ob Ignition schon existiert
+  ansible.builtin.stat:
+    path: "{{ ocp_install_dir }}/bootstrap.ign"
+  register: _ign
+
+- name: Ignition erzeugen
+  when: not _ign.stat.exists or ocp_regenerate_ignition | bool
+  block:
+    - name: Installationsverzeichnis leeren
+      ansible.builtin.file:
+        path: "{{ ocp_install_dir }}"
+        state: absent
+
+    - name: Installationsverzeichnis anlegen
+      ansible.builtin.file:
+        path: "{{ ocp_install_dir }}"
+        state: directory
+        mode: "0750"
+
+    - name: install-config.yaml kopieren (wird von openshift-install verbraucht)
+      ansible.builtin.copy:
+        src: "{{ ocp_work_dir }}/install-config-{{ ocp_cluster_name }}.yaml.bak"
+        dest: "{{ ocp_install_dir }}/install-config.yaml"
+        mode: "0600"
+
+    - name: Manifeste erzeugen
+      ansible.builtin.command: "{{ ocp_bin_dir }}/openshift-install create manifests --dir {{ ocp_install_dir }}"
+      changed_when: true
+
+    - name: Zeitserver festlegen (Server-Uhren laufen sonst auseinander)
+      ansible.builtin.template:
+        src: chrony-machineconfig.yaml.j2
+        dest: "{{ ocp_install_dir }}/openshift/99-{{ pool }}-chrony.yaml"
+        mode: "0640"
+      loop: [master, worker]
+      loop_control:
+        loop_var: pool
+      when: ocp_ntp_servers | length > 0
+
+    - name: Master nicht für Workloads einplanen (nur wenn Worker vorhanden)
+      ansible.builtin.replace:
+        path: "{{ ocp_install_dir }}/manifests/cluster-scheduler-02-config.yml"
+        regexp: 'mastersSchedulable: true'
+        replace: 'mastersSchedulable: false'
+      when: ocp_nodes | dict2items | selectattr('value.role', 'in', ['worker', 'infra']) | list | length > 0
+
+    - name: Ignition-Konfiguration erzeugen
+      ansible.builtin.command: "{{ ocp_bin_dir }}/openshift-install create ignition-configs --dir {{ ocp_install_dir }}"
+      changed_when: true
+
+    - name: Zeitpunkt der Erzeugung merken (Zertifikate gelten 24 Stunden)
+      ansible.builtin.copy:
+        content: "{{ now(utc=true, fmt='%s') }}\n"
+        dest: "{{ ocp_install_dir }}/.ignition-created"
+        mode: "0640"

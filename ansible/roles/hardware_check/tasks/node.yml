@@ -1,0 +1,39 @@
+---
+- name: Serverdaten von {{ node.key }} lesen
+  community.general.redfish_info:
+    category: Systems
+    command: [GetSystemInventory, GetNicInventory]
+    baseuri: "{{ node.value.bmc }}"
+    username: "{{ (bmc_credentials[node.key] | default({})).username | default(bmc_username) }}"
+    password: "{{ (bmc_credentials[node.key] | default({})).password | default(bmc_password) }}"
+    validate_certs: "{{ bmc_validate_certs | bool }}"
+    timeout: "{{ bmc_timeout | int }}"
+  register: _rf
+  failed_when: false
+
+- name: Antwort von {{ node.key }} auswerten
+  ansible.builtin.set_fact:
+    _hw_report: "{{ _hw_report + [_line] }}"
+    _hw_errors: "{{ _hw_errors + _err }}"
+  vars:
+    _systems: "{{ (_rf.redfish_facts.system.entries | default([])) if _rf.redfish_facts is defined else [] }}"
+    _sys: >-
+      {{ (_systems | selectattr('0.system_uri', 'search', '/' ~ node.value.bmc_system ~ '$') | list
+          if node.value.bmc_system else _systems) | map(attribute=1) | first | default({}) }}
+    _nics: "{{ (_rf.redfish_facts.nic.entries | default([])) if _rf.redfish_facts is defined else [] }}"
+    _macs: >-
+      {{ (_nics | map(attribute=1) | flatten | map(attribute='MACAddress', default='') | list
+          + _nics | map(attribute=1) | flatten | map(attribute='PermanentMACAddress', default='') | list)
+         | select('string') | map('lower') | map('replace', '-', ':') | select | unique | list }}
+    _missing: "{{ node.value.macs | difference(_macs) }}"
+    _line: >-
+      {{ node.key }}: {{ _sys.Manufacturer | default('?') }} {{ _sys.Model | default('?') }},
+      Seriennummer {{ _sys.SerialNumber | default('?') }}, {{ _sys.PowerState | default('Zustand unbekannt') }},
+      BMC {{ node.value.bmc }}; gelöscht wird
+      {{ ([node.value.disk] + (node.value.data_disks if ocp_wipe_data_disks | bool else [])) | join(', ') }}
+    _err: >-
+      {{ ([node.key ~ ': Fernwartung ' ~ node.value.bmc ~ ' antwortet nicht richtig: ' ~ (_rf.msg | default('unbekannter Fehler'))]
+          if not _sys else [])
+         + ([node.key ~ ': MAC ' ~ (_missing | join(', ')) ~ ' gehört nicht zu diesem Server. Gefunden: '
+             ~ (_macs | join(', ') or 'keine') ~ '. bmc und mac prüfen (oder bmc_check_mac: false).']
+            if _sys and bmc_check_mac | bool and _missing else []) }}

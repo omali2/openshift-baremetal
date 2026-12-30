@@ -1,0 +1,112 @@
+---
+# Baut je Server ein eigenes Startabbild (ISO). Darin stecken feste IP,
+# Installationsplatte, Rechnername und Ignition. Der Server installiert sich
+# damit ohne Eingaben. Gebaut wird auf dem Webserver, damit die großen Dateien
+# nicht durch die Pipeline laufen.
+# Variable: iso_nodes = Namen der Knoten (Standard: alle)
+- name: Knoten für die Startabbilder
+  ansible.builtin.set_fact:
+    _iso_nodes: "{{ ocp_nodes | dict2items | selectattr('key', 'in', iso_nodes | default(ocp_nodes.keys() | list)) | list }}"
+
+- name: Startabbild von Red Hat bestimmen (passend zu {{ ocp_release }})
+  ansible.builtin.command: "{{ ocp_bin_dir }}/openshift-install coreos print-stream-json"
+  register: _stream
+  changed_when: false
+
+- name: Geheimen Verzeichnisnamen auf dem Webserver festlegen
+  ansible.builtin.copy:
+    content: "{{ cluster }}-{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_lowercase', 'digits'], length=24) }}"
+    dest: "{{ ocp_install_dir }}/.web-dir"
+    mode: "0600"
+    force: false
+
+- name: Pfade und Quelle festlegen
+  ansible.builtin.set_fact:
+    _iso_src: "{{ (_stream.stdout | from_json).architectures.x86_64.artifacts.metal.formats.iso.disk }}"
+    _web_dir: "{{ ocp_web_root }}/{{ lookup('ansible.builtin.file', ocp_install_dir ~ '/.web-dir') }}"
+    _web_dir_url: "{{ ocp_web_url }}/{{ lookup('ansible.builtin.file', ocp_install_dir ~ '/.web-dir') }}"
+    _work_dir: "{{ ocp_web_cache }}/work-{{ cluster }}"
+
+- name: Prüfsumme der bootstrap.ign
+  ansible.builtin.stat:
+    path: "{{ ocp_install_dir }}/bootstrap.ign"
+    checksum_algorithm: sha512
+  register: _bs
+  when: _iso_nodes | selectattr('value.role', 'eq', 'bootstrap') | list | length > 0
+
+- name: Prüfsumme merken
+  ansible.builtin.set_fact:
+    _bootstrap_sha512: "{{ _bs.stat.checksum }}"
+  when: _bs.stat is defined
+
+- name: Abbilder auf dem Webserver bauen
+  delegate_to: "{{ ocp_web_host }}"
+  become: true
+  block:
+    - name: Programm coreos-installer prüfen
+      ansible.builtin.command: which coreos-installer
+      register: _ci
+      changed_when: false
+      failed_when: false
+
+    - name: Coreos-installer muss vorhanden sein
+      ansible.builtin.assert:
+        that: _ci.rc == 0
+        fail_msg: "Auf {{ ocp_web_host }} fehlt coreos-installer. Unter RHEL 9: dnf install coreos-installer"
+        quiet: true
+
+    - name: Verzeichnisse anlegen
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ ocp_web_cache }}", mode: "0750" }
+        - { path: "{{ _work_dir }}", mode: "0700" }
+        - { path: "{{ ocp_web_root }}", mode: "0755" }
+        - { path: "{{ _web_dir }}", mode: "0755" }
+
+    # Eine leere Startseite verhindert, dass der Webserver die Verzeichnisse auflistet
+    - name: Verzeichnisliste verbergen
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ item }}/index.html"
+        mode: "0644"
+      loop: ["{{ ocp_web_root }}", "{{ _web_dir }}"]
+
+    - name: Original-ISO von Red Hat laden (einmal je Version)
+      ansible.builtin.get_url:
+        url: "{{ _iso_src.location }}"
+        dest: "{{ ocp_web_cache }}/{{ _iso_src.location | basename }}"
+        checksum: "sha256:{{ _iso_src.sha256 }}"
+        mode: "0640"
+        timeout: 60
+
+    - name: Dateien bootstrap.ign bereitstellen
+      ansible.builtin.copy:
+        src: "{{ ocp_install_dir }}/bootstrap.ign"
+        dest: "{{ _web_dir }}/bootstrap.ign"
+        mode: "0644"
+      when: _bs.stat is defined
+
+    - name: Abbild je Knoten bauen
+      ansible.builtin.include_tasks: node.yml
+      loop: "{{ _iso_nodes }}"
+      loop_control:
+        loop_var: node
+        label: "{{ node.key }}"
+  always:
+    - name: Arbeitsdateien löschen
+      ansible.builtin.file:
+        path: "{{ _work_dir }}"
+        state: absent
+
+- name: Prüfen, ob die Abbilder abrufbar sind
+  ansible.builtin.uri:
+    url: "{{ _web_dir_url }}/{{ node.key }}.iso"
+    method: HEAD
+    status_code: 200
+  loop: "{{ _iso_nodes }}"
+  loop_control:
+    loop_var: node
+    label: "{{ node.key }}"

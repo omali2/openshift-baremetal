@@ -1,0 +1,59 @@
+---
+- name: Arbeitsverzeichnis {{ node.key }}
+  ansible.builtin.file:
+    path: "{{ _work_dir }}/{{ node.key }}"
+    state: directory
+    mode: "0700"
+
+- name: Ignition für {{ node.key }}
+  ansible.builtin.template:
+    src: node.ign.j2
+    dest: "{{ _work_dir }}/{{ node.key }}/node.ign"
+    mode: "0600"
+
+- name: Netzwerkdateien für {{ node.key }}
+  ansible.builtin.copy:
+    content: "{{ keyfile.content }}"
+    dest: "{{ _work_dir }}/{{ node.key }}/{{ keyfile.name }}"
+    mode: "0600"
+  loop: "{{ _keyfiles }}"
+  loop_control:
+    loop_var: keyfile
+    label: "{{ keyfile.name }}"
+  vars: &keyfiles
+    _keyfiles: >-
+      {{ node.value | ocp_network_keyfiles(node.key ~ '.' ~ ocp_domain, ocp_machine_network_cidr,
+         ocp_node_gateway, ocp_node_dns_servers, ocp_domain, ocp_node_vlan, ocp_bond_mode) }}
+
+- name: Löschskript für Datenplatten von {{ node.key }}
+  ansible.builtin.template:
+    src: wipe-data-disks.sh.j2
+    dest: "{{ _work_dir }}/{{ node.key }}/wipe.sh"
+    mode: "0700"
+  when: ocp_wipe_data_disks | bool and node.value.data_disks | length > 0
+
+- name: Altes Abbild von {{ node.key }} löschen (coreos-installer überschreibt nicht)
+  ansible.builtin.file:
+    path: "{{ _web_dir }}/{{ node.key }}.iso"
+    state: absent
+
+- name: Startabbild für {{ node.key }} bauen
+  ansible.builtin.command:
+    argv: >-
+      {{ ['coreos-installer', 'iso', 'customize',
+          '--dest-device', node.value.disk,
+          '--dest-ignition', dir ~ '/node.ign']
+         + (_keyfiles | map(attribute='name') | map('regex_replace', '^', dir ~ '/')
+            | map('regex_replace', '^', '--network-keyfile=') | list)
+         + (['--pre-install', dir ~ '/wipe.sh'] if ocp_wipe_data_disks | bool and node.value.data_disks | length > 0 else [])
+         + ['-o', _web_dir ~ '/' ~ node.key ~ '.iso',
+            ocp_web_cache ~ '/' ~ (_iso_src.location | basename)] }}
+  vars:
+    <<: *keyfiles
+    dir: "{{ _work_dir }}/{{ node.key }}"
+  changed_when: true
+
+- name: Leserechte für den Webserver
+  ansible.builtin.file:
+    path: "{{ _web_dir }}/{{ node.key }}.iso"
+    mode: "0644"

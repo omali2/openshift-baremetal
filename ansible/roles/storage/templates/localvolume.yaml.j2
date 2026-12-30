@@ -1,0 +1,16 @@
+apiVersion: local.storage.openshift.io/v1
+kind: LocalVolume
+metadata:
+  name: localblock
+  namespace: openshift-local-storage
+spec:
+  nodeSelector:
+    nodeSelectorTerms:
+    - matchExpressions:
+      - key: kubernetes.io/hostname
+        operator: In
+        values: {{ _storage_nodes | to_json }}
+  storageClassDevices:
+  - storageClassName: localblock
+    volumeMode: Block
+    devicePaths: {{ _storage_disks | to_json }}

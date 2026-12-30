@@ -1,0 +1,21 @@
+---
+# Die Abbilder und bootstrap.ign enthalten Geheimnisse und werden nur während
+# der Installation gebraucht.
+- name: Verzeichnisname lesen
+  ansible.builtin.slurp:
+    src: "{{ ocp_install_dir }}/.web-dir"
+  register: _wd
+  failed_when: false
+
+- name: Abbilder vom Webserver löschen
+  ansible.builtin.file:
+    path: "{{ ocp_web_root }}/{{ _wd.content | b64decode | trim }}"
+    state: absent
+  delegate_to: "{{ ocp_web_host }}"
+  become: true
+  when: _wd.content | default('') | length > 0
+
+- name: Verzeichnisname vergessen
+  ansible.builtin.file:
+    path: "{{ ocp_install_dir }}/.web-dir"
+    state: absent

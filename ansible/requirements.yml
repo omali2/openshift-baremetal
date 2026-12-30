@@ -1,0 +1,11 @@
+---
+# ansible.posix/community.general: Helper-Rolle, Fernwartung (Redfish), version_sort
+# community.hashi_vault: Secrets und Zertifikate aus HashiCorp Vault
+collections:
+  - name: ansible.posix
+    version: ">=1.5.0"
+  # ab 10.6 kennt redfish_command validate_certs, ab 13 ist ein neueres ansible-core nötig
+  - name: community.general
+    version: ">=10.6.0,<13.0.0"
+  - name: community.hashi_vault
+    version: ">=6.2.0"

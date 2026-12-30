@@ -1,0 +1,70 @@
+---
+# Lädt clusters/<cluster>.yml, prüft sie und erzeugt daraus die Knotenliste.
+#   ocp_nodes:         alle Knoten, die es geben soll
+#   ocp_absent_nodes:  Knoten mit "state: absent" (werden durch scale entfernt)
+# Läuft als erste Rolle in jedem Play.
+- name: Cluster muss angegeben sein
+  ansible.builtin.assert:
+    that: cluster | default('') | length > 0
+    fail_msg: >-
+      Kein Cluster gewählt. Lokal: ansible-playbook site.yml -e cluster=bm-dev,
+      in GitLab: Variable CLUSTER. Verfügbar: {{ query('ansible.builtin.fileglob', ocp_clusters_dir ~ '/*.yml')
+      | map('basename') | map('regex_replace', '\.yml$', '') | sort | list }}
+    quiet: true
+  run_once: true
+
+- name: Cluster-Datei laden ({{ cluster }})
+  ansible.builtin.include_vars:
+    file: "{{ ocp_clusters_dir }}/{{ cluster }}.yml"
+
+- name: Knotenliste aus ocp_node_layout erzeugen
+  ansible.builtin.set_fact:
+    _layout: "{{ ocp_node_layout | ocp_parse_layout(ocp_machine_network_cidr, ocp_node_gateway, ocp_storage_type) }}"
+
+- name: Cluster-Datei prüfen
+  ansible.builtin.assert:
+    that: _layout.errors | length == 0
+    fail_msg: "Bitte clusters/{{ cluster }}.yml korrigieren: {{ _layout.errors }}"
+    quiet: true
+
+# Ohne Webserver kämen die Startabbilder nie zu den Servern. Deshalb wird das
+# sofort geprüft und nicht erst mitten in der Installation.
+- name: Webserver für die Startabbilder muss angegeben sein
+  ansible.builtin.assert:
+    that:
+      - ocp_web_host | length > 0
+      - ocp_web_url | length > 0
+    fail_msg: >-
+      In clusters/{{ cluster }}.yml fehlt der Webserver. Entweder helper_hosts
+      eintragen (Load Balancer und Webserver werden eingerichtet) oder ocp_web_host
+      auf einen vorhandenen Webserver mit SSH-Zugang setzen. Dazu immer ocp_web_url
+      mit IP-Adresse, z. B. http://10.10.160.10:8080/ocp
+    quiet: true
+
+- name: Knotenlisten übernehmen
+  ansible.builtin.set_fact:
+    ocp_nodes: "{{ _layout.nodes }}"
+    ocp_absent_nodes: "{{ _layout.absent }}"
+    ocp_domain: "{{ ocp_cluster_name }}.{{ ocp_base_domain }}"
+
+- name: Helper-Rechner ins Inventory aufnehmen
+  ansible.builtin.add_host:
+    name: "{{ item }}"
+    groups: helper
+  loop: "{{ helper_hosts }}"
+  changed_when: false
+  run_once: true
+
+- name: Webserver ins Inventory aufnehmen
+  ansible.builtin.add_host:
+    name: "{{ ocp_web_host }}"
+    groups: webserver
+  changed_when: false
+  run_once: true
+
+- name: Cluster-Übersicht
+  ansible.builtin.debug:
+    msg: >-
+      Cluster {{ cluster }} ({{ ocp_domain }}), OpenShift {{ ocp_release }}, Storage {{ ocp_storage_type }}:
+      {% for r in ['master', 'infra', 'worker'] %}{{ r }}={{ ocp_nodes | dict2items | selectattr('value.role', 'eq', r) | list | length }} {% endfor %}
+  run_once: true

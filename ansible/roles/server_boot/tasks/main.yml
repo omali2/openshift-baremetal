@@ -1,0 +1,85 @@
+---
+# Startet die Server von ihrem Abbild. ACHTUNG: Das löscht ihre Installationsplatte.
+# Variablen:
+#   boot_nodes        Namen der Knoten (setzt scale.yml)
+#   force_boot_nodes  von Hand: -e force_boot_nodes=worker-1,worker-2
+- name: Löschen der Platten muss bestätigt sein
+  ansible.builtin.assert:
+    that: confirm_erase == cluster
+    fail_msg: >-
+      Auf den Servern von {{ cluster }} wird die Installationsplatte gelöscht. Bitte erst mit
+      plan.yml prüfen, dann bestätigen: -e confirm_erase={{ cluster }} (GitLab: CONFIRM_ERASE={{ cluster }}).
+    quiet: true
+
+- name: Läuft der Cluster schon?
+  ansible.builtin.uri:
+    url: "https://api.{{ ocp_domain }}:6443/readyz"
+    validate_certs: false
+    timeout: 10
+  register: _api
+  failed_when: false
+  when: boot_nodes is not defined and force_boot_nodes | default('') | length == 0
+
+- name: Zu startende Knoten bestimmen
+  ansible.builtin.set_fact:
+    _boot_targets: >-
+      {{ (force_boot_nodes.split(',') | map('trim') | list) if force_boot_nodes | default('') | length > 0
+         else (boot_nodes if boot_nodes is defined
+               else ([] if _api.status | default(0) == 200 else ocp_nodes.keys() | list)) }}
+
+- name: Laufende Server werden nicht neu installiert
+  ansible.builtin.debug:
+    msg: >-
+      https://api.{{ ocp_domain }}:6443 antwortet schon. Es wird kein Server neu gestartet oder gelöscht.
+      Einzelne Server trotzdem neu installieren: -e force_boot_nodes=worker-1,worker-2
+  when: _boot_targets | length == 0
+
+- name: Unbekannte Knotennamen
+  ansible.builtin.assert:
+    that: _boot_targets | difference(ocp_nodes.keys() | list) | length == 0
+    fail_msg: "Nicht in clusters/{{ cluster }}.yml: {{ _boot_targets | difference(ocp_nodes.keys() | list) }}"
+    quiet: true
+
+- name: Server starten
+  when: _boot_targets | length > 0
+  block:
+    - name: Alter der Ignition lesen
+      ansible.builtin.slurp:
+        src: "{{ ocp_install_dir }}/.ignition-created"
+      register: _created
+      failed_when: false
+
+    - name: Ignition darf höchstens 23 Stunden alt sein
+      ansible.builtin.assert:
+        that: (now(utc=true, fmt='%s') | int) - (_created.content | b64decode | trim | int) < 82800
+        fail_msg: >-
+          Die Zertifikate der Ignition laufen nach 24 Stunden ab. Bitte neu erzeugen:
+          -e ocp_regenerate_ignition=true --tags ignition,iso (GitLab: neue Pipeline starten).
+        quiet: true
+      when: _created.content is defined and boot_nodes is not defined
+
+    - name: Verzeichnis auf dem Webserver lesen
+      ansible.builtin.set_fact:
+        _iso_url: "{{ ocp_web_url }}/{{ lookup('ansible.builtin.file', ocp_install_dir ~ '/.web-dir') }}"
+
+    - name: Alle Abbilder müssen abrufbar sein, bevor der erste Server startet
+      ansible.builtin.uri:
+        url: "{{ _iso_url }}/{{ item }}.iso"
+        method: HEAD
+      loop: "{{ _boot_targets }}"
+
+    - name: Über die Fernwartung starten
+      ansible.builtin.include_tasks: boot.yml
+      loop: "{{ ocp_nodes | dict2items | selectattr('key', 'in', _boot_targets) | selectattr('value.boot', 'eq', 'redfish') | list }}"
+      loop_control:
+        loop_var: node
+        label: "{{ node.key }}"
+
+    - name: Diese Server JETZT von Hand mit dem Abbild starten (USB-Stick oder virtuelles Laufwerk)
+      ansible.builtin.debug:
+        msg: "{{ _manual | map('regex_replace', '^(.*)$', '\\1: ' ~ _iso_url ~ '/\\1.iso') | list }}"
+      vars:
+        _manual: >-
+          {{ ocp_nodes | dict2items | selectattr('key', 'in', _boot_targets)
+             | selectattr('value.boot', 'eq', 'manual') | map(attribute='key') | list }}
+      when: _manual | length > 0

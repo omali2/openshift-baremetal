@@ -1,0 +1,24 @@
+---
+# Installiert einen Red-Hat-Operator. Variable: op = {name, namespace, channel, crd}
+- name: Operator {{ op.name }} installieren
+  ansible.builtin.command:
+    cmd: "{{ _oc }} apply -f -"
+    stdin: "{{ lookup('ansible.builtin.template', 'operator.yaml.j2') }}"
+  environment: "{{ _kube_env }}"
+  register: _op
+  changed_when: "'created' in _op.stdout or 'configured' in _op.stdout"
+
+- name: Warten, bis {{ op.name }} bereit ist
+  ansible.builtin.shell: |
+    set -o pipefail
+    csv=$({{ _oc }} -n {{ op.namespace }} get subscriptions.operators.coreos.com {{ op.name }} -o jsonpath='{.status.installedCSV}')
+    [ -n "$csv" ] && {{ _oc }} -n {{ op.namespace }} get csv "$csv" -o jsonpath='{.status.phase}' \
+      && {{ _oc }} wait --for=condition=Established crd/{{ op.crd }} --timeout=5s >/dev/null
+  args:
+    executable: /bin/bash
+  environment: "{{ _kube_env }}"
+  register: _csv
+  until: _csv.rc == 0 and _csv.stdout == 'Succeeded'
+  retries: 60
+  delay: 20
+  changed_when: false

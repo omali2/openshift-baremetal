@@ -1,0 +1,39 @@
+---
+# ===========================================================================
+# Cluster: bm-dev   (klein: 3 Server, die Master und Worker zugleich sind)
+# ALLE NAMEN, IP- UND MAC-ADRESSEN SIND BEISPIELWERTE.
+# Ausführlich erklärt: beispiel.yml.example
+# ===========================================================================
+
+# --- Identität und DNS -----------------------------------------------------
+ocp_cluster_name: bm-dev
+ocp_base_domain: example.local
+ocp_node_dns_servers: [10.10.160.5]
+ocp_release: "4.18.12"
+
+# --- Netz ------------------------------------------------------------------
+ocp_machine_network_cidr: 10.10.160.0/24
+ocp_node_gateway: 10.10.160.1
+ocp_ntp_servers: [10.10.160.5]
+
+# --- Server ----------------------------------------------------------------
+ocp_node_layout:
+  # Nur während der Installation nötig. Hier ohne bmc: wird von Hand gestartet,
+  # das kann auch eine VM sein.
+  bootstrap: { ip: 10.10.160.20, mac: "02:00:00:16:00:20", disk: /dev/sda }
+  master:
+    defaults: { disk: /dev/disk/by-path/pci-0000:00:17.0-ata-1 }
+    nodes:
+      master-0: { ip: 10.10.160.21, mac: "02:00:00:16:00:21", bmc: 10.10.200.21, data_disks: [/dev/disk/by-id/nvme-BEISPIEL-M0] }
+      master-1: { ip: 10.10.160.22, mac: "02:00:00:16:00:22", bmc: 10.10.200.22, data_disks: [/dev/disk/by-id/nvme-BEISPIEL-M1] }
+      master-2: { ip: 10.10.160.23, mac: "02:00:00:16:00:23", bmc: 10.10.200.23, data_disks: [/dev/disk/by-id/nvme-BEISPIEL-M2] }
+  infra: { nodes: {} }
+  worker: { nodes: {} }
+
+# --- Load Balancer und Webserver -------------------------------------------
+helper_hosts: [10.10.160.10]
+ocp_web_url: "http://10.10.160.10:8080/ocp"
+
+# --- Storage ---------------------------------------------------------------
+ocp_storage_type: lvms
+ocp_registry_storage_size: 50Gi

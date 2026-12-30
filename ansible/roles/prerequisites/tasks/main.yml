@@ -1,0 +1,44 @@
+---
+- name: Pull-Secret muss vorhanden sein
+  ansible.builtin.assert:
+    that: (ocp_pull_secret_file | length > 0) or (vault_ocp_pull_secret | default('') | length > 0)
+    fail_msg: >-
+      Das Pull-Secret fehlt (HashiCorp Vault: pull_secret, siehe docs/vault.md;
+      ohne Vault: vault.yml bzw. CI-Variable OCP_PULL_SECRET).
+    quiet: true
+
+- name: Für die Installation wird ein Bootstrap-Rechner gebraucht
+  ansible.builtin.assert:
+    that: ocp_nodes.bootstrap is defined
+    fail_msg: "In clusters/{{ cluster }}.yml fehlt unter ocp_node_layout der Eintrag bootstrap."
+    quiet: true
+
+- name: Zugangsdaten der Fernwartung prüfen
+  ansible.builtin.assert:
+    that: >-
+      (bmc_credentials[item.key] | default({'username': bmc_username, 'password': bmc_password}))
+      .values() | reject('eq', '') | list | length == 2
+    fail_msg: >-
+      Für {{ item.key }} fehlen Benutzer oder Passwort der Fernwartung
+      (Vault: bmc_username / bmc_password, ohne Vault: vault.yml bzw. BMC_USERNAME / BMC_PASSWORD).
+    quiet: true
+  loop: "{{ ocp_nodes | dict2items | selectattr('value.boot', 'eq', 'redfish') | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Hinweis auf unsichere Plattennamen
+  ansible.builtin.debug:
+    msg: >-
+      Achtung: {{ _unstable | join(', ') }} benutzen einen Namen wie /dev/sda als Installationsplatte.
+      Bei mehreren Platten kann sich diese Reihenfolge ändern. Sicherer ist /dev/disk/by-id/... oder by-path/...
+  vars:
+    _unstable: "{{ ocp_nodes | dict2items | rejectattr('value.disk', 'match', '^/dev/disk/by-') | map(attribute='key') | list }}"
+  when: _unstable | length > 0
+
+- name: Benötigte Programme prüfen
+  ansible.builtin.command: "which {{ item }}"
+  loop: [tar, curl]
+  changed_when: false
+
+- name: DNS prüfen
+  ansible.builtin.include_tasks: dns.yml

@@ -1,0 +1,35 @@
+apiVersion: v1
+baseDomain: {{ ocp_base_domain }}
+metadata:
+  name: {{ ocp_cluster_name }}
+compute:
+- name: worker
+  architecture: amd64
+  hyperthreading: Enabled
+  # UPI: Worker starten vom eigenen Abbild und melden sich selbst an
+  replicas: 0
+controlPlane:
+  name: master
+  architecture: amd64
+  hyperthreading: Enabled
+  replicas: 3
+networking:
+  networkType: {{ ocp_network_type }}
+  clusterNetwork:
+  - cidr: {{ ocp_cluster_network_cidr }}
+    hostPrefix: {{ ocp_cluster_network_host_prefix }}
+  serviceNetwork:
+  - {{ ocp_service_network_cidr }}
+  machineNetwork:
+  - cidr: {{ ocp_machine_network_cidr }}
+platform:
+  # UPI auf Bare Metal: Load Balancer, DNS und Server stellt ihr bereit
+  none: {}
+{% if ocp_additional_trust_bundle | default('') | length > 0 %}
+# Firmen-CAs (aus Vault): von allen Knoten und Operatoren vertraut
+additionalTrustBundlePolicy: Always
+additionalTrustBundle: |
+  {{ ocp_additional_trust_bundle | indent(2) }}
+{% endif %}
+pullSecret: '{{ _pull_secret }}'
+sshKey: '{{ _ssh_key }}'

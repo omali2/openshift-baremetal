@@ -1,0 +1,30 @@
+---
+# LVM Storage: Volumes liegen lokal auf dem Knoten, auf dem der Pod läuft.
+- name: LVM-Storage-Operator
+  ansible.builtin.include_tasks: operator.yml
+  vars:
+    op:
+      name: lvms-operator
+      namespace: openshift-storage
+      privileged: true
+      crd: lvmclusters.lvm.topolvm.io
+
+- name: LVMCluster anlegen
+  ansible.builtin.command:
+    cmd: "{{ _oc }} apply -f -"
+    stdin: "{{ lookup('ansible.builtin.template', 'lvmcluster.yaml.j2') }}"
+  environment: "{{ _kube_env }}"
+  register: _lvm
+  until: _lvm.rc == 0
+  retries: 10
+  delay: 15
+  changed_when: "'unchanged' not in _lvm.stdout"
+
+- name: Warten, bis LVM Storage bereit ist
+  ansible.builtin.command: "{{ _oc }} -n openshift-storage get lvmcluster lvmcluster -o jsonpath='{.status.state}'"
+  environment: "{{ _kube_env }}"
+  register: _lvm_state
+  until: _lvm_state.stdout == "Ready"
+  retries: 45
+  delay: 20
+  changed_when: false

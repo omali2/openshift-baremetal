@@ -1,0 +1,63 @@
+---
+- name: "{{ node.key }} vom Abbild starten"
+  module_defaults:
+    community.general.redfish_command: &bmc
+      baseuri: "{{ node.value.bmc }}"
+      username: "{{ (bmc_credentials[node.key] | default({})).username | default(bmc_username) }}"
+      password: "{{ (bmc_credentials[node.key] | default({})).password | default(bmc_password) }}"
+      resource_id: "{{ node.value.bmc_system | default(omit, true) }}"
+      validate_certs: "{{ bmc_validate_certs | bool }}"
+      timeout: "{{ bmc_timeout | int }}"
+    community.general.redfish_info: *bmc
+  block:
+    - name: Altes Abbild auswerfen ({{ node.key }})
+      ansible.builtin.include_tasks: eject.yml
+      vars:
+        eject_any: true
+
+    # Je nach Hersteller und Alter hängt das virtuelle Laufwerk am "Manager"
+    # (z. B. ältere iDRAC/iLO) oder am "System" (neuere Geräte).
+    - name: Abbild einlegen ({{ node.key }}, Weg 1)
+      community.general.redfish_command:
+        category: Manager
+        command: VirtualMediaInsert
+        resource_id: "{{ omit }}"
+        virtual_media: "{{ _media }}"
+      register: _ins
+      failed_when: false
+      vars: &media
+        _media:
+          image_url: "{{ _iso_url }}/{{ node.key }}.iso"
+          media_types: [CD, DVD]
+
+    - name: Abbild einlegen ({{ node.key }}, Weg 2)
+      community.general.redfish_command:
+        category: Systems
+        command: VirtualMediaInsert
+        virtual_media: "{{ _media }}"
+      vars: *media
+      when: not _ins.changed
+
+    - name: Einmalig vom virtuellen Laufwerk starten ({{ node.key }})
+      community.general.redfish_command:
+        category: Systems
+        command: SetOneTimeBoot
+        bootdevice: Cd
+        boot_override_mode: "{{ bmc_boot_mode }}"
+
+    - name: Ein oder aus? ({{ node.key }})
+      community.general.redfish_info:
+        category: Systems
+        command: GetSystemInventory
+        resource_id: "{{ omit }}"
+      register: _pwr
+
+    - name: Server starten ({{ node.key }})
+      community.general.redfish_command:
+        category: Systems
+        command: "{{ 'PowerForceRestart' if _state == 'On' else 'PowerOn' }}"
+      vars:
+        _entries: "{{ _pwr.redfish_facts.system.entries }}"
+        _state: >-
+          {{ (_entries | selectattr('0.system_uri', 'search', '/' ~ node.value.bmc_system ~ '$') | list
+              if node.value.bmc_system else _entries) | map(attribute=1) | map(attribute='PowerState') | first }}

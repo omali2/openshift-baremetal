@@ -1,0 +1,11 @@
+---
+# Zeigt, welche Server gefunden wurden und welche Platten gelöscht würden.
+# Ändert nichts.
+#   ansible-playbook plan.yml -e cluster=bm-dev
+- name: Server prüfen
+  hosts: installer
+  gather_facts: false
+  roles:
+    - cluster_config
+    - vault_secrets
+    - hardware_check

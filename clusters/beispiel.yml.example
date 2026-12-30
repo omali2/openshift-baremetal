@@ -1,0 +1,109 @@
+---
+# ===========================================================================
+# BEISPIEL: vollständig kommentierte Cluster-Datei für echte Server
+#
+# ALLE NAMEN, IP- UND MAC-ADRESSEN SIND BEISPIELWERTE.
+#
+# Verwenden:
+#   cp clusters/beispiel.yml.example clusters/neu.yml
+#   vi clusters/neu.yml
+#   cd ansible && ansible-playbook plan.yml -e cluster=neu
+# Für GitLab den Namen zusätzlich in .gitlab-ci.yml bei CLUSTER.options eintragen.
+#
+# IP-Plan dieses Beispiels:
+#   Clusternetz 10.10.180.0/24
+#     .1  Gateway     .5  DNS und Zeitserver     .10  Helper (Load Balancer, Webserver)
+#     .20 Bootstrap   .21-.23 Master             .51-.52 Worker
+#   Verwaltungsnetz 10.10.200.0/24: Fernwartung (BMC) der Server
+# ===========================================================================
+
+# --- 1. Identität und DNS --------------------------------------------------
+# Daraus entstehen alle Namen: <eintrag>.beispiel.example.local
+# Diese Einträge legt ihr selbst auf eurem DNS-Server an:
+#   api, api-int, *.apps              -> 10.10.180.10 (Load Balancer)
+#   bootstrap, master-0 ... worker-1  -> eigene IP des Servers (A und PTR)
+ocp_cluster_name: beispiel
+ocp_base_domain: example.local
+ocp_node_dns_servers: [10.10.180.5]
+
+# --- 2. OpenShift-Version --------------------------------------------------
+# Das passende Startabbild von Red Hat wird automatisch geladen.
+ocp_release: "4.18.12"
+
+# --- 3. Netz ---------------------------------------------------------------
+# Darf sich nicht mit 10.128.0.0/14 (Pods) und 172.30.0.0/16 (Services) überschneiden.
+ocp_machine_network_cidr: 10.10.180.0/24
+ocp_node_gateway: 10.10.180.1
+ocp_ntp_servers: [10.10.180.5]
+# ocp_node_vlan: 180          # nur wenn der Switch-Port das VLAN "tagged" liefert
+# ocp_bond_mode: 802.3ad      # nur bei zwei MACs je Server und LACP am Switch
+
+# --- 4. Server -------------------------------------------------------------
+# Angaben je Server:
+#   ip          feste Adresse im Clusternetz
+#   mac         MAC-Adresse der Netzwerkkarte, immer in Anführungszeichen.
+#               Zwei Adressen in [ ] ergeben eine ausfallsichere Leitung (Bond).
+#   disk        Installationsplatte. WIRD GELÖSCHT.
+#   bmc         Adresse der Fernwartung (iDRAC, iLO, XCC ...).
+#               Fehlt sie, startet ihr den Server von Hand mit dem Abbild.
+#   data_disks  Platten für Storage, nur Namen unter /dev/disk/by-id/ oder by-path/
+#   bmc_system  nur wenn eine Fernwartung mehrere Server verwaltet (Blade-Gehäuse)
+#   state: absent   Server beim nächsten "scale" aus dem Cluster entfernen
+# "defaults" gilt für alle Server der Rolle, ein Server kann Werte überschreiben.
+ocp_node_layout:
+  # Hilfsrechner, nur für die Installation (ca. 1 Stunde). Kann ein übriger
+  # Server oder eine VM im gleichen Netz sein.
+  bootstrap: { ip: 10.10.180.20, mac: "02:00:00:18:00:20", disk: /dev/sda }
+
+  # Steuerung des Clusters: immer genau 3
+  master:
+    defaults: { disk: /dev/disk/by-path/pci-0000:00:17.0-ata-1 }
+    nodes:
+      master-0: { ip: 10.10.180.21, mac: "02:00:00:18:00:21", bmc: 10.10.200.21 }
+      master-1: { ip: 10.10.180.22, mac: "02:00:00:18:00:22", bmc: 10.10.200.22 }
+      master-2: { ip: 10.10.180.23, mac: "02:00:00:18:00:23", bmc: 10.10.200.23 }
+
+  # Optional: eigene Server für Router und Monitoring
+  infra: { nodes: {} }
+
+  # Eure Anwendungen
+  worker:
+    defaults: { disk: /dev/disk/by-path/pci-0000:00:17.0-ata-1 }
+    nodes:
+      worker-0:
+        ip: 10.10.180.51
+        mac: ["02:00:00:18:01:51", "02:00:00:18:02:51"]
+        bmc: 10.10.200.51
+        data_disks: [/dev/disk/by-id/nvme-BEISPIEL-W0]
+      worker-1:
+        ip: 10.10.180.52
+        mac: ["02:00:00:18:01:52", "02:00:00:18:02:52"]
+        bmc: 10.10.200.52
+        data_disks: [/dev/disk/by-id/nvme-BEISPIEL-W1]
+
+# Datenplatten beim Installieren löschen? Nötig bei gebrauchten Servern.
+ocp_wipe_data_disks: false
+
+# --- 5. Load Balancer und Webserver ----------------------------------------
+# VARIANTE A (hier aktiv): ein RHEL-9-Rechner (VM reicht) mit SSH-Zugang als root.
+# Das Projekt richtet dort HAProxy und Apache ein.
+helper_hosts: [10.10.180.10]
+# IP statt Name, weil viele Fernwartungen kein DNS benutzen
+ocp_web_url: "http://10.10.180.10:8080/ocp"
+#
+# VARIANTE B: vorhandener Load Balancer (6443 und 22623 auf bootstrap + master,
+# 80 und 443 auf worker bzw. infra) und eigener Webserver mit SSH-Zugang und dem
+# Paket coreos-installer:
+#   helper_hosts: []
+#   ocp_web_host: webserver.example.local
+#   ocp_web_root: /var/www/html/ocp
+#   ocp_web_url: "http://10.10.180.11/ocp"
+# Dann nehmt ihr den Bootstrap nach "bootstrap-complete" selbst aus 6443/22623.
+
+# --- 6. Storage ------------------------------------------------------------
+#   odf       ausfallsicher über mind. 3 Server mit data_disks (eigene Subscription)
+#   lvms      einfach, Daten liegen nur auf einem Server
+#   existing  Storage-System mit eigenem CSI-Treiber, dazu ocp_default_storage_class
+#   none      kein Storage
+ocp_storage_type: lvms
+ocp_registry_storage_size: 100Gi

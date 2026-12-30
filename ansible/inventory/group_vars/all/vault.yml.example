@@ -1,0 +1,14 @@
+---
+# Nur ohne HashiCorp Vault (OCP_SECRETS_BACKEND=local).
+# Kopieren nach vault.yml und verschlüsseln:
+#   cp vault.yml.example vault.yml
+#   ansible-vault encrypt vault.yml
+vault_bmc_username: "CHANGE_ME"
+vault_bmc_password: "CHANGE_ME"
+
+# Nur wenn einzelne Server andere Zugangsdaten haben:
+# vault_bmc_credentials:
+#   worker-3: { username: admin, password: "..." }
+
+# Alternativ zu ocp_pull_secret_file, als einzeiliges JSON:
+vault_ocp_pull_secret: ''

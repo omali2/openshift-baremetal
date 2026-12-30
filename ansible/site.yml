@@ -1,0 +1,98 @@
+---
+# Gesamter Ablauf der UPI-Installation auf echten Servern (Bare Metal)
+#   ansible-playbook site.yml -e cluster=bm-dev -e confirm_erase=bm-dev
+# Einzelne Phasen über Tags:
+#   ansible-playbook site.yml -e cluster=bm-dev --tags prereq
+#   ansible-playbook site.yml -e cluster=bm-dev --tags ignition,iso
+#   ansible-playbook site.yml -e cluster=bm-dev --tags certs,infra,storage
+
+- name: 0 | Cluster-Konfiguration laden
+  hosts: installer
+  gather_facts: false
+  roles:
+    - { role: cluster_config, tags: [always] }
+    - { role: vault_secrets, tags: [always] }
+
+- name: 1 | Helper (Load Balancer und Webserver), Bootstrap im Load Balancer
+  hosts: helper
+  become: true
+  gather_facts: false
+  tags: [helper]
+  vars:
+    helper_bootstrap_in_lb: true
+  roles:
+    - { role: cluster_config, tags: [always] }
+    - helper
+
+- name: 2 | Vorbereitung, Ignition, Startabbilder, Server starten, Bootstrap
+  hosts: installer
+  gather_facts: false
+  roles:
+    - { role: prerequisites, tags: [prereq] }
+    - { role: tools, tags: [prereq, tools] }
+    - { role: install_config, tags: [ignition] }
+    - { role: ignition, tags: [ignition] }
+    - { role: boot_iso, tags: [iso] }
+    - { role: hardware_check, tags: [boot] }
+    - { role: server_boot, tags: [boot] }
+    - { role: bootstrap, tags: [bootstrap] }
+
+- name: 3 | Bootstrap aus dem Load Balancer entfernen
+  hosts: helper
+  become: true
+  gather_facts: false
+  tags: [bootstrap]
+  vars:
+    helper_bootstrap_in_lb: false
+  roles:
+    - { role: cluster_config, tags: [always] }
+    - helper
+
+- name: 4 | Bootstrap ausschalten, Knoten aufnehmen, Installation abschließen, Infra, Storage
+  hosts: installer
+  gather_facts: false
+  tasks:
+    - name: Bootstrap-Rechner ausschalten
+      ansible.builtin.import_role:
+        name: server_boot
+        tasks_from: power_off
+      vars:
+        off_nodes: "{{ ocp_nodes | dict2items | selectattr('value.role', 'eq', 'bootstrap') | list | items2dict }}"
+      tags: [bootstrap]
+
+    - name: Knoten freigeben, bis alle Ready sind
+      ansible.builtin.import_role:
+        name: csr_approve
+      tags: [csr]
+
+    - name: Startabbilder auswerfen
+      ansible.builtin.import_role:
+        name: server_boot
+        tasks_from: eject_all
+      tags: [csr]
+
+    - name: Auf die fertige Installation warten
+      ansible.builtin.import_role:
+        name: install_complete
+      tags: [complete]
+
+    - name: Startabbilder vom Webserver löschen (enthalten Geheimnisse)
+      ansible.builtin.import_role:
+        name: boot_iso
+        tasks_from: cleanup
+      tags: [complete]
+
+    - name: Ingress-Zertifikat einspielen
+      ansible.builtin.import_role:
+        name: certificates
+      tags: [certs]
+
+    - name: Infra-Knoten einrichten
+      ansible.builtin.import_role:
+        name: infra_nodes
+      tags: [infra]
+
+    - name: Storage einrichten
+      ansible.builtin.import_role:
+        name: storage
+      tags: [storage]

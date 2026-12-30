@@ -1,0 +1,121 @@
+---
+- name: Hilfsvariablen
+  ansible.builtin.set_fact:
+    _oc: "{{ ocp_bin_dir }}/oc"
+    _kube_env:
+      KUBECONFIG: "{{ ocp_install_dir }}/auth/kubeconfig"
+
+- name: Knoten und Platten für den Storage ermitteln
+  ansible.builtin.set_fact:
+    _storage_nodes: >-
+      {{ ocp_nodes | dict2items | selectattr('value.data_disks') | map(attribute='key')
+         | map('regex_replace', '$', '.' ~ ocp_domain) | list }}
+    _storage_disks: "{{ ocp_nodes.values() | map(attribute='data_disks') | flatten | unique | list }}"
+    _storage_disk_count: "{{ ocp_nodes.values() | map(attribute='data_disks') | flatten | length }}"
+
+- name: Storage einrichten ({{ ocp_storage_type }})
+  ansible.builtin.include_tasks: "{{ ocp_storage_type }}.yml"
+  when: ocp_storage_type in ['odf', 'lvms']
+
+- name: StorageClass muss angegeben sein
+  ansible.builtin.assert:
+    that: ocp_default_storage_class | length > 0
+    fail_msg: "Bei ocp_storage_type existing bitte ocp_default_storage_class in der Cluster-Datei setzen."
+    quiet: true
+  when: ocp_storage_type == 'existing'
+
+- name: StorageClass {{ ocp_default_storage_class }} muss existieren
+  ansible.builtin.command: "{{ _oc }} get storageclass {{ ocp_default_storage_class }}"
+  environment: "{{ _kube_env }}"
+  register: _sc
+  until: _sc.rc == 0
+  retries: 30
+  delay: 20
+  changed_when: false
+  when: ocp_storage_type != 'none'
+
+- name: Standard-StorageClass setzen
+  ansible.builtin.shell: |
+    set -o pipefail
+    changed=0
+    for sc in $({{ _oc }} get storageclass -o name); do
+      name=${sc#storageclass.storage.k8s.io/}
+      current=$({{ _oc }} get "$sc" -o jsonpath='{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}')
+      if [ "$name" = "{{ ocp_default_storage_class }}" ] && [ "$current" != "true" ]; then
+        {{ _oc }} annotate "$sc" storageclass.kubernetes.io/is-default-class=true --overwrite >/dev/null
+        changed=1
+      elif [ "$name" != "{{ ocp_default_storage_class }}" ] && [ "$current" = "true" ]; then
+        {{ _oc }} annotate "$sc" storageclass.kubernetes.io/is-default-class=false --overwrite >/dev/null
+        changed=1
+      fi
+    done
+    echo $changed
+  args:
+    executable: /bin/bash
+  environment: "{{ _kube_env }}"
+  register: _default_sc
+  changed_when: _default_sc.stdout == "1"
+  when: ocp_storage_type != 'none'
+
+# --- Image Registry --------------------------------------------------------
+- name: PVC für die Image Registry anlegen
+  ansible.builtin.command:
+    cmd: "{{ _oc }} apply -f -"
+    stdin: "{{ lookup('ansible.builtin.template', 'registry-pvc.yaml.j2') }}"
+  environment: "{{ _kube_env }}"
+  register: _pvc
+  changed_when: "'unchanged' not in _pvc.stdout"
+  when: ocp_registry_storage_enabled | bool
+
+# Gemeinsames Dateisystem (RWX, z. B. cephfs): 2 Kopien. Sonst 1 Kopie mit Recreate.
+- name: Image Registry auf PVC umstellen
+  ansible.builtin.command: >-
+    {{ _oc }} patch configs.imageregistry.operator.openshift.io cluster --type merge
+    -p '{{ {"spec": {"managementState": "Managed",
+                     "replicas": 2 if _rwx else 1,
+                     "rolloutStrategy": "RollingUpdate" if _rwx else "Recreate",
+                     "storage": {"pvc": {"claim": "image-registry-storage"}}}} | to_json }}'
+  vars:
+    _rwx: "{{ ocp_registry_access_mode == 'ReadWriteMany' }}"
+  environment: "{{ _kube_env }}"
+  register: _reg
+  changed_when: "'no change' not in _reg.stdout"
+  when: ocp_registry_storage_enabled | bool
+
+- name: Warten, bis die Registry verfügbar ist
+  ansible.builtin.command: >-
+    {{ _oc }} get clusteroperator image-registry
+    -o jsonpath='{.status.conditions[?(@.type=="Available")].status}'
+  environment: "{{ _kube_env }}"
+  register: _reg_av
+  until: _reg_av.stdout == "True"
+  retries: 30
+  delay: 20
+  changed_when: false
+  when: ocp_registry_storage_enabled | bool
+
+# --- Funktionstest ---------------------------------------------------------
+- name: Storage-Funktionstest
+  when: ocp_storage_smoke_test | bool
+  block:
+    - name: Test-PVC und Pod anlegen
+      ansible.builtin.command:
+        cmd: "{{ _oc }} apply -f -"
+        stdin: "{{ lookup('ansible.builtin.template', 'smoke-test.yaml.j2') }}"
+      environment: "{{ _kube_env }}"
+      changed_when: true
+
+    - name: Warten, bis das Volume gebunden ist
+      ansible.builtin.command: >-
+        {{ _oc }} -n storage-smoke-test get pvc storage-smoke-test -o jsonpath='{.status.phase}'
+      environment: "{{ _kube_env }}"
+      register: _smoke
+      until: _smoke.stdout == "Bound"
+      retries: 30
+      delay: 10
+      changed_when: false
+  always:
+    - name: Testumgebung löschen
+      ansible.builtin.command: "{{ _oc }} delete namespace storage-smoke-test --ignore-not-found --wait=false"
+      environment: "{{ _kube_env }}"
+      changed_when: true
