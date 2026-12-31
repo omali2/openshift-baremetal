@@ -6,6 +6,7 @@ Cluster, GitLab-Pipeline, HashiCorp Vault), nur ohne VMs und Terraform.
 
 - **Neu hier?** Schaubild und einfache Erklärungen: [docs/uebersicht.md](docs/uebersicht.md)
 - **Noch keine Server?** Worauf es beim Kauf ankommt: [docs/server-auswahl.md](docs/server-auswahl.md)
+- **Hardware-Landschaft:** Schaubild und Einkaufsliste: [docs/hardware-landschaft.md](docs/hardware-landschaft.md)
 - **Vor dem Start:** DNS, Netz, Load Balancer: [docs/voraussetzungen.md](docs/voraussetzungen.md)
 - **Geheimnisse:** [docs/vault.md](docs/vault.md)
 
