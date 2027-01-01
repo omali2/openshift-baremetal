@@ -1,0 +1,7 @@
+# Installationsartefakte (enthalten Zertifikate, kubeconfig, Passwörter)
+install/
+# Ansible-Vault unverschlüsselt niemals einchecken
+ansible/inventory/group_vars/all/vault.yml
+ansible/.ansible/
+__pycache__/
+.DS_Store

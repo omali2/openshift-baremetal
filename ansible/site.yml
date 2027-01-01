@@ -5,6 +5,7 @@
 #   ansible-playbook site.yml -e cluster=bm-dev --tags prereq
 #   ansible-playbook site.yml -e cluster=bm-dev --tags ignition,iso
 #   ansible-playbook site.yml -e cluster=bm-dev --tags certs,infra,storage
+#   ansible-playbook site.yml -e cluster=bm-dev --tags operators,gitops
 
 - name: 0 | Cluster-Konfiguration laden
   hosts: installer
@@ -27,6 +28,13 @@
 - name: 2 | Vorbereitung, Ignition, Startabbilder, Server starten, Bootstrap
   hosts: installer
   gather_facts: false
+  pre_tasks:
+    - name: GitLab-Angaben für GitOps prüfen
+      ansible.builtin.import_role:
+        name: gitops
+        tasks_from: check
+      when: ocp_gitops_enabled | bool
+      tags: [prereq]
   roles:
     - { role: prerequisites, tags: [prereq] }
     - { role: tools, tags: [prereq, tools] }
@@ -48,7 +56,7 @@
     - { role: cluster_config, tags: [always] }
     - helper
 
-- name: 4 | Bootstrap ausschalten, Knoten aufnehmen, Installation abschließen, Infra, Storage
+- name: 4 | Bootstrap ausschalten, Knoten aufnehmen, Installation abschließen, Infra, Storage, Operatoren
   hosts: installer
   gather_facts: false
   tasks:
@@ -96,3 +104,13 @@
       ansible.builtin.import_role:
         name: storage
       tags: [storage]
+
+    - name: Operatoren installieren
+      ansible.builtin.import_role:
+        name: operators
+      tags: [operators]
+
+    - name: Argo CD mit GitLab verbinden
+      ansible.builtin.import_role:
+        name: gitops
+      tags: [gitops]

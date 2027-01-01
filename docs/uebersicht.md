@@ -68,5 +68,6 @@ Updates.
 11. `csr_approve`: nimmt die neuen Knoten auf
 12. `install_complete`: wartet auf den fertigen Cluster, legt Zugangsdaten in Vault ab
 13. `certificates`, `infra_nodes`, `storage`: Feinschliff
+14. `operators`, `gitops`: Operatoren installieren, Argo CD mit GitLab verbinden ([gitops.md](gitops.md))
 
 Später im Betrieb: `node_scale` (Server hinzufügen/entfernen), `cluster_upgrade` (Update).

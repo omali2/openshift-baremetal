@@ -107,3 +107,13 @@ ocp_web_url: "http://10.10.180.10:8080/ocp"
 #   none      kein Storage
 ocp_storage_type: lvms
 ocp_registry_storage_size: 100Gi
+
+# --- 7. Operatoren und GitOps ----------------------------------------
+# Ohne Angabe wird nur OpenShift GitOps (Argo CD) installiert. Argo CD holt die
+# Anwendungen aus GitLab, die Zugangsdaten stehen in Vault (docs/gitops.md).
+# ocp_operators:
+#   - openshift-gitops-operator
+#   - openshift-pipelines-operator-rh
+#   - openshift-cert-manager-operator
+# ocp_gitops_repo_path: "clusters/{{ cluster }}/*"   # Ordner im GitOps-Repository
+# ocp_gitops_enabled: false                          # Argo CD ohne GitLab-Anbindung

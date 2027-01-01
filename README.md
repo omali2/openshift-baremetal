@@ -9,6 +9,7 @@ Cluster, GitLab-Pipeline, HashiCorp Vault), nur ohne VMs und Terraform.
 - **Hardware-Landschaft:** Schaubild und Einkaufsliste: [docs/hardware-landschaft.md](docs/hardware-landschaft.md)
 - **Vor dem Start:** DNS, Netz, Load Balancer: [docs/voraussetzungen.md](docs/voraussetzungen.md)
 - **Geheimnisse:** [docs/vault.md](docs/vault.md)
+- **Operatoren und GitOps:** [docs/gitops.md](docs/gitops.md)
 
 > **Achtung:** Die Installation löscht die Installationsplatte jedes eingetragenen
 > Servers. Deshalb gibt es vorher einen Prüflauf (`plan`), und ihr müsst den Namen des
@@ -28,7 +29,8 @@ site.yml
  ├─ bootstrap         warten, Bootstrap aus dem Load Balancer nehmen und ausschalten
  ├─ csr_approve       neue Knoten aufnehmen, Abbilder auswerfen
  ├─ install_complete  auf den fertigen Cluster warten, Abbilder löschen
- └─ certificates, infra_nodes, storage
+ ├─ certificates, infra_nodes, storage
+ └─ operators, gitops Operatoren installieren, Argo CD mit GitLab verbinden
 ```
 
 Server **ohne** Fernwartung (kein `bmc` in der Cluster-Datei) startet ihr von Hand. Das
@@ -134,10 +136,11 @@ Konsole: `https://console-openshift-console.apps.<cluster>.<domain>`, Benutzer `
 
 | `PIPELINE_ACTION` | Läuft automatisch | Startet ihr mit ▶ | Zusätzlich angeben |
 |---|---|---|---|
-| `install` | `prepare`, `plan`, am Ende `storage` | `install` | `CONFIRM_ERASE` = Clustername |
+| `install` | `prepare`, `plan`, am Ende `storage` und `operators` | `install` | `CONFIRM_ERASE` = Clustername |
 | `scale` | `scale-plan` | `scale` | bei neuen Servern `CONFIRM_ERASE` |
 | `upgrade` | `upgrade-check` | `upgrade` | `UPGRADE_TYPE`, optional `UPGRADE_VERSION`, `UPGRADE_ACK` |
 | `storage` | `storage` | | |
+| `operators` | `operators` | | |
 | `destroy` | | `destroy` | `CONFIRM_DESTROY` = Clustername |
 
 `install` muss innerhalb von 23 Stunden nach `prepare` starten, sonst sind die
@@ -240,6 +243,16 @@ Standardwerte stehen in `ansible/inventory/group_vars/all/main.yml`. Ein Wert in
 | `ocp_wait_attempts`, `ocp_node_ready_minutes` | `3`, `90` | Wartezeiten bei langsamen Servern erhöhen |
 | `ocp_infra_taint`, `ocp_infra_move_*` | siehe Datei | was auf Infra-Knoten läuft. Die Registry bleibt bei `odf` und `lvms` auf den Workern, weil nur dort die Volumes sind |
 
+### Operatoren und GitOps
+
+Alle Einstellungen: [docs/gitops.md](docs/gitops.md)
+
+| Variable | Standard | Beschreibung |
+|---|---|---|
+| `ocp_operators` | `[openshift-gitops-operator]` | Operatoren, die nach dem Storage installiert werden |
+| `ocp_gitops_source` | `auto` | `repo` = ein GitOps-Repository, `group` = alle Repositories einer GitLab-Gruppe |
+| `vault_gitlab_path`, `ocp_gitlab_vault_keys` | leer, `gitlab_*` | wo die GitLab-Angaben in Vault stehen |
+
 ### Secrets und Zertifikate
 
 | Variable | Standard | Beschreibung |
@@ -263,6 +276,7 @@ ansible-playbook site.yml -e cluster=bm-dev --tags ignition,iso     # Abbilder b
 ansible-playbook site.yml -e cluster=bm-dev --tags boot -e confirm_erase=bm-dev
 ansible-playbook site.yml -e cluster=bm-dev --tags bootstrap,csr,complete
 ansible-playbook site.yml -e cluster=bm-dev --tags certs,infra,storage
+ansible-playbook site.yml -e cluster=bm-dev --tags operators,gitops # Operatoren, GitLab
 # einen einzelnen Server neu installieren (löscht seine Installationsplatte)
 ansible-playbook site.yml -e cluster=bm-dev --tags boot -e confirm_erase=bm-dev \
   -e force_boot_nodes=worker-1

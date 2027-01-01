@@ -26,6 +26,7 @@ Schlüssel in `common` bzw. `<cluster>`:
 | `helper_ssh_private_key` | ja | privater SSH-Schlüssel, mit dem Ansible Helper und Webserver erreicht |
 | `additional_trust_bundle` | optional | Firmen-CAs (PEM), kommen als `additionalTrustBundle` in den Cluster |
 | `ingress_cert`, `ingress_key`, `ingress_ca` | bei `ocp_ingress_cert_source: kv` | Wildcard-Zertifikat `*.apps.<cluster>.<domain>`, Schlüssel und ausstellende CA (PEM) |
+| `gitlab_*` | für GitOps | GitLab-Adresse, Token und Pull-Secret, siehe [gitops.md](gitops.md) |
 
 Mit `ocp_ingress_cert_source: pki` stellt die Vault-PKI (`pki/issue/openshift-ingress`)
 das Wildcard-Zertifikat bei jedem Lauf der Phase `certs` neu aus.
